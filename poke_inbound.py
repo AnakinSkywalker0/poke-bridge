@@ -313,9 +313,14 @@ def install_service() -> None:
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
     PLIST.write_bytes(plistlib.dumps(plist))
-    r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST)],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
+    # bootout returns before the old job is gone; bootstrap fails with error 5 until it is.
+    for _ in range(20):
+        r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST)],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            break
+        time.sleep(0.5)
+    else:
         sys.exit(f"launchctl bootstrap failed: {r.stderr.strip()}")
     print(f"Service running: http://127.0.0.1:{PORT}/mcp (starts at login, restarts on crash)")
     print(f"Workspace Claude can read: {WORKDIR}")
