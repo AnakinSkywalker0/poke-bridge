@@ -97,6 +97,47 @@ uv run --script ~/.poke/poke_bridge.py --send "hello from my laptop"
 The tool's description already covers the basics. For stricter behavior, add
 [`CLAUDE-snippet.md`](CLAUDE-snippet.md) to your Claude Project instructions or `~/.claude/CLAUDE.md`.
 
+## Other direction: Poke → Claude (`poke_inbound.py`)
+
+Text Poke "ask Claude what's in my meeting notes" and get Claude's answer back on your phone.
+`poke_inbound.py` is an HTTP MCP server with one tool, `ask_claude(prompt)`. Poke calls it through
+Poke's tunnel, and the server runs **Claude Code** headless (`claude -p`) on your computer. Claude
+Desktop doesn't need to be open.
+
+**It is read-only by design.** Anyone who can get text in front of your Poke (an email or a
+forwarded message) could try to steer Claude, so each question runs with:
+
+- only `Read`, `Grep` and `Glob`: no shell, no file edits, no web
+- reads limited to one workspace folder, `~/PokeClaude` by default (change it with `POKE_CLAUDE_DIR`).
+  Put only what you're happy to have read in there.
+- `--permission-mode dontAsk`: anything not pre-approved is denied rather than prompted
+- none of your MCP servers or user-level permission rules
+- a random bearer token that Poke must send. Requests without it get a 401.
+- one question at a time, a 240-second timeout, and an audit log in `~/.poke/inbound.log`
+
+### Setup (macOS)
+
+```bash
+# 1. Sign in the Claude Code CLI once (separate from Claude Desktop's login)
+claude auth login
+
+# 2. Create the access token (copied to your clipboard) and start the background service
+uv run poke_inbound.py --install-service
+
+# 3. Connect Poke. Paste the token from step 2 as the API key if the CLI asks for one.
+#    Keep this running; it stops when you press Ctrl+C.
+npx poke@latest tunnel http://localhost:3000/mcp -n "Claude on my computer"
+```
+
+Then text Poke: *"Ask Claude on my computer to summarize notes.txt"*.
+
+- Rotate the token: `uv run poke_inbound.py --new-token`, then reinstall the service and update it in Poke.
+- Test without Poke: `uv run poke_inbound.py --ask "list the files you can see"`
+- Remove: `uv run poke_inbound.py --uninstall-service`
+- Linux and Windows: run `uv run poke_inbound.py` under systemd or Task Scheduler.
+
+Your computer must be awake and online, and the tunnel must be running.
+
 ## Troubleshooting
 
 | Symptom | Fix |
