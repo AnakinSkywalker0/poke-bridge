@@ -35,6 +35,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -50,6 +51,7 @@ TIMEOUT = int(os.environ.get("POKE_CLAUDE_TIMEOUT", "240"))
 MODEL = os.environ.get("POKE_CLAUDE_MODEL", "").strip()
 PORT = int(os.environ.get("POKE_INBOUND_PORT", "3000"))
 AUTH_MODE = os.environ.get("POKE_INBOUND_AUTH", "token").strip().lower()
+PREFIXED_MCP_PATH = re.compile(r"/[A-Za-z0-9_-]{1,64}/mcp/?")
 MAX_PROMPT = 4000
 MAX_ANSWER = 3500
 READ_ONLY_TOOLS = "Read,Grep,Glob"
@@ -279,6 +281,9 @@ def build_app(token: str):
                     return await reject(send, 403, "browser requests not allowed", h)
             elif not hmac.compare_digest(h.get(b"authorization", b""), expected):
                 return await reject(send, 401, "unauthorized", h)
+            # Poke's tunnel prefixes the path with a connection ID: /<uuid>/mcp -> /mcp
+            if PREFIXED_MCP_PATH.fullmatch(scope.get("path", "")):
+                scope = dict(scope, path="/mcp", raw_path=b"/mcp")
         await app(scope, receive, send)
 
     return guarded_app
