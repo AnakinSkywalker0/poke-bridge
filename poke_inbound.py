@@ -26,7 +26,7 @@ Env (all optional):
   POKE_CLAUDE_TIMEOUT  seconds per question (default 240)
   POKE_CLAUDE_MODEL    model alias/ID passed to `claude --model`
   POKE_INBOUND_PORT    port (default 3000)
-  POKE_INBOUND_TOKEN   access token (otherwise read from the OS credential store)
+  POKE_INBOUND_TOKEN   access token (otherwise read from ~/.poke/inbound.token, mode 600)
 """
 
 import asyncio
@@ -76,10 +76,33 @@ log.addHandler(_fh)
 
 
 # ---- token ----
-def _keyring():
-    import keyring
+# The token lives in a file only your user can read, not the OS credential store: a background
+# service can't answer a Keychain permission prompt, so it would hang waiting for one.
+TOKEN_FILE = HOME / ".poke" / "inbound.token"
 
-    return keyring
+
+def _write_token(token: str) -> None:
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    if sys.platform != "win32":
+        TOKEN_FILE.chmod(0o600)
+
+
+def _migrate_keyring_token() -> None:
+    """One-time move of a token stored by an earlier version (interactive commands only)."""
+    if TOKEN_FILE.exists():
+        return
+    try:
+        import keyring
+
+        old = (keyring.get_password(TOKEN_SERVICE, getpass.getuser()) or "").strip()
+    except Exception:
+        return
+    if old:
+        _write_token(old)
+        print(f"Moved the existing access token to {TOKEN_FILE}")
 
 
 def get_token() -> str:
@@ -87,8 +110,8 @@ def get_token() -> str:
     if env:
         return env
     try:
-        return (_keyring().get_password(TOKEN_SERVICE, getpass.getuser()) or "").strip()
-    except Exception:
+        return TOKEN_FILE.read_text().strip()
+    except OSError:
         return ""
 
 
@@ -105,7 +128,7 @@ def copy_to_clipboard(text: str) -> bool:
 
 def new_token() -> None:
     token = "pkc_" + secrets.token_urlsafe(32)
-    _keyring().set_password(TOKEN_SERVICE, getpass.getuser(), token)
+    _write_token(token)
     if copy_to_clipboard(token):
         print("New access token stored and copied to your clipboard.")
     else:
@@ -265,6 +288,7 @@ def install_service() -> None:
                  "systemd (Linux) or Task Scheduler (Windows).")
     import plistlib
 
+    _migrate_keyring_token()
     if not get_token():
         new_token()
     uv = shutil.which("uv") or "/opt/homebrew/bin/uv"

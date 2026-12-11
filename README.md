@@ -112,7 +112,8 @@ forwarded message) could try to steer Claude, so each question runs with:
   Put only what you're happy to have read in there.
 - `--permission-mode dontAsk`: anything not pre-approved is denied rather than prompted
 - none of your MCP servers or user-level permission rules
-- a random bearer token that Poke must send. Requests without it get a 401.
+- a random bearer token that Poke must send, stored in `~/.poke/inbound.token` (readable only by
+  you). Requests without it get a 401.
 - one question at a time, a 240-second timeout, and an audit log in `~/.poke/inbound.log`
 
 ### Setup (macOS)
