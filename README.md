@@ -115,7 +115,7 @@ forwarded message) could try to steer Claude, so each question runs with:
 - access control, one of two modes:
   - **tunnel mode** (`--tunnel`, for Poke's tunnel, which can't send a token): the server listens
     on `127.0.0.1` only. It accepts requests only with a `localhost` Host header and rejects anything
-    with browser headers (`Origin`, `Sec-Fetch-*`). Web pages and DNS-rebinding tricks can't reach it,
+    with browser headers (`Origin`, `Sec-Fetch-Site`). Web pages and DNS-rebinding tricks can't reach it,
     and remote access goes only through your logged-in Poke tunnel.
   - **token mode** (default, for a server exposed some other way): requests must send
     `Authorization: Bearer <token>`. The token is stored in `~/.poke/inbound.token`, readable only

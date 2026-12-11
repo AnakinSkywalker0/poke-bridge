@@ -253,8 +253,10 @@ def build_app(token: str):
     local_hosts |= {b"localhost", b"127.0.0.1", b"[::1]"}
 
     async def reject(send, status: int, why: str, headers: dict) -> None:
-        log.warning("rejected (%s): host=%r origin=%r", why,
-                    headers.get(b"host", b"")[:80], headers.get(b"origin", b"")[:80])
+        log.warning("rejected (%s): host=%r origin=%r sec-fetch-site=%r sec-fetch-mode=%r ua=%r",
+                    why, headers.get(b"host", b"")[:80], headers.get(b"origin", b"")[:80],
+                    headers.get(b"sec-fetch-site", b"")[:40], headers.get(b"sec-fetch-mode", b"")[:40],
+                    headers.get(b"user-agent", b"")[:60])
         await send({"type": "http.response.start", "status": status,
                     "headers": [(b"content-type", b"application/json")]
                     + ([(b"www-authenticate", b"Bearer")] if status == 401 else [])})
@@ -266,11 +268,12 @@ def build_app(token: str):
             if AUTH_MODE == "tunnel":
                 # No token (Poke's tunnel can't send one). Only accept requests that look like
                 # they come from the tunnel client on this machine, never from a web page:
-                # browsers always send Origin / Sec-Fetch-* on cross-site requests, and a
-                # DNS-rebinding page would carry its own Host name.
+                # browsers send Origin on every POST and Sec-Fetch-Site on every request, and a
+                # DNS-rebinding page would carry its own Host name. (Sec-Fetch-Mode alone is not
+                # a browser sign: Node's built-in fetch adds it, and Poke's requests carry it.)
                 if h.get(b"host", b"") not in local_hosts:
                     return await reject(send, 403, "forbidden host", h)
-                if b"origin" in h or b"sec-fetch-site" in h or b"sec-fetch-mode" in h:
+                if b"origin" in h or b"sec-fetch-site" in h:
                     return await reject(send, 403, "browser requests not allowed", h)
             elif not hmac.compare_digest(h.get(b"authorization", b""), expected):
                 return await reject(send, 401, "unauthorized", h)
