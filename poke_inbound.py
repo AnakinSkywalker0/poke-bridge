@@ -265,6 +265,8 @@ def build_app(token: str):
     async def guarded_app(scope, receive, send):
         if scope["type"] == "http":
             h = dict(scope.get("headers") or [])
+            log.info("request: %s %s ua=%r", scope.get("method"), scope.get("path"),
+                     h.get(b"user-agent", b"")[:40])
             if AUTH_MODE == "tunnel":
                 # No token (Poke's tunnel can't send one). Only accept requests that look like
                 # they come from the tunnel client on this machine, never from a web page:
