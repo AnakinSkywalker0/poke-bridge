@@ -112,8 +112,14 @@ forwarded message) could try to steer Claude, so each question runs with:
   Put only what you're happy to have read in there.
 - `--permission-mode dontAsk`: anything not pre-approved is denied rather than prompted
 - none of your MCP servers or user-level permission rules
-- a random bearer token that Poke must send, stored in `~/.poke/inbound.token` (readable only by
-  you). Requests without it get a 401.
+- access control, one of two modes:
+  - **tunnel mode** (`--tunnel`, for Poke's tunnel, which can't send a token): the server listens
+    on `127.0.0.1` only. It accepts requests only with a `localhost` Host header and rejects anything
+    with browser headers (`Origin`, `Sec-Fetch-*`). Web pages and DNS-rebinding tricks can't reach it,
+    and remote access goes only through your logged-in Poke tunnel.
+  - **token mode** (default, for a server exposed some other way): requests must send
+    `Authorization: Bearer <token>`. The token is stored in `~/.poke/inbound.token`, readable only
+    by you. Requests without it get a 401.
 - one question at a time, a 240-second timeout, and an audit log in `~/.poke/inbound.log`
 
 ### Setup (macOS)
@@ -122,17 +128,17 @@ forwarded message) could try to steer Claude, so each question runs with:
 # 1. Sign in the Claude Code CLI once (separate from Claude Desktop's login)
 claude auth login
 
-# 2. Create the access token (copied to your clipboard) and start the background service
-uv run poke_inbound.py --install-service
+# 2. Start the background service in tunnel mode
+uv run poke_inbound.py --install-service --tunnel
 
-# 3. Connect Poke. Paste the token from step 2 as the API key if the CLI asks for one.
-#    Keep this running; it stops when you press Ctrl+C.
+# 3. Sign in to Poke's CLI once, then connect. Keep the tunnel running; Ctrl+C stops it.
+npx poke@latest login
 npx poke@latest tunnel http://localhost:3000/mcp -n "Claude on my computer"
 ```
 
 Then text Poke: *"Ask Claude on my computer to summarize notes.txt"*.
 
-- Rotate the token: `uv run poke_inbound.py --new-token`, then reinstall the service and update it in Poke.
+- Token mode only: rotate with `uv run poke_inbound.py --new-token`, then reinstall the service.
 - Test without Poke: `uv run poke_inbound.py --ask "list the files you can see"`
 - Remove: `uv run poke_inbound.py --uninstall-service`
 - Linux and Windows: run `uv run poke_inbound.py` under systemd or Task Scheduler.

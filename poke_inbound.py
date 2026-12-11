@@ -49,6 +49,7 @@ WORKDIR = Path(os.environ.get("POKE_CLAUDE_DIR", HOME / "PokeClaude")).expanduse
 TIMEOUT = int(os.environ.get("POKE_CLAUDE_TIMEOUT", "240"))
 MODEL = os.environ.get("POKE_CLAUDE_MODEL", "").strip()
 PORT = int(os.environ.get("POKE_INBOUND_PORT", "3000"))
+AUTH_MODE = os.environ.get("POKE_INBOUND_AUTH", "token").strip().lower()
 MAX_PROMPT = 4000
 MAX_ANSWER = 3500
 READ_ONLY_TOOLS = "Read,Grep,Glob"
@@ -247,32 +248,48 @@ def build_app(token: str):
         return await run_claude(prompt)
 
     app = mcp.streamable_http_app()
-    expected = f"Bearer {token}".encode()
+    expected = f"Bearer {token}".encode() if token else b""
+    local_hosts = {f"{h}:{PORT}".encode() for h in ("localhost", "127.0.0.1", "[::1]")}
+    local_hosts |= {b"localhost", b"127.0.0.1", b"[::1]"}
 
-    async def auth_app(scope, receive, send):
+    async def reject(send, status: int, why: str, headers: dict) -> None:
+        log.warning("rejected (%s): host=%r origin=%r", why,
+                    headers.get(b"host", b"")[:80], headers.get(b"origin", b"")[:80])
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json")]
+                    + ([(b"www-authenticate", b"Bearer")] if status == 401 else [])})
+        await send({"type": "http.response.body", "body": b'{"error":"%s"}' % why.encode()})
+
+    async def guarded_app(scope, receive, send):
         if scope["type"] == "http":
-            got = dict(scope.get("headers") or []).get(b"authorization", b"")
-            if not hmac.compare_digest(got, expected):
-                log.warning("rejected request without a valid token from %s", scope.get("client"))
-                body = b'{"error":"unauthorized"}'
-                await send({"type": "http.response.start", "status": 401,
-                            "headers": [(b"content-type", b"application/json"),
-                                        (b"www-authenticate", b"Bearer")]})
-                await send({"type": "http.response.body", "body": body})
-                return
+            h = dict(scope.get("headers") or [])
+            if AUTH_MODE == "tunnel":
+                # No token (Poke's tunnel can't send one). Only accept requests that look like
+                # they come from the tunnel client on this machine, never from a web page:
+                # browsers always send Origin / Sec-Fetch-* on cross-site requests, and a
+                # DNS-rebinding page would carry its own Host name.
+                if h.get(b"host", b"") not in local_hosts:
+                    return await reject(send, 403, "forbidden host", h)
+                if b"origin" in h or b"sec-fetch-site" in h or b"sec-fetch-mode" in h:
+                    return await reject(send, 403, "browser requests not allowed", h)
+            elif not hmac.compare_digest(h.get(b"authorization", b""), expected):
+                return await reject(send, 401, "unauthorized", h)
         await app(scope, receive, send)
 
-    return auth_app
+    return guarded_app
 
 
 def serve() -> None:
     import uvicorn
 
-    token = get_token()
-    if not token:
+    if AUTH_MODE not in ("token", "tunnel"):
+        sys.exit("POKE_INBOUND_AUTH must be 'token' or 'tunnel'.")
+    token = get_token() if AUTH_MODE == "token" else ""
+    if AUTH_MODE == "token" and not token:
         sys.exit("No access token. Run: uv run poke_inbound.py --new-token")
     WORKDIR.mkdir(parents=True, exist_ok=True)
-    log.info("serving http://127.0.0.1:%d/mcp  workspace=%s  tools=%s", PORT, WORKDIR, READ_ONLY_TOOLS)
+    log.info("serving http://127.0.0.1:%d/mcp  auth=%s  workspace=%s  tools=%s",
+             PORT, AUTH_MODE, WORKDIR, READ_ONLY_TOOLS)
     uvicorn.run(build_app(token), host="127.0.0.1", port=PORT, log_level="warning")
 
 
@@ -282,21 +299,23 @@ PLIST = HOME / "Library/LaunchAgents" / f"{LABEL}.plist"
 INSTALLED = HOME / ".poke" / "poke_inbound.py"
 
 
-def install_service() -> None:
+def install_service(tunnel: bool) -> None:
     if sys.platform != "darwin":
         sys.exit("--install-service is macOS-only. Elsewhere, run `uv run poke_inbound.py` under "
                  "systemd (Linux) or Task Scheduler (Windows).")
     import plistlib
 
-    _migrate_keyring_token()
-    if not get_token():
-        new_token()
+    if not tunnel:
+        _migrate_keyring_token()
+        if not get_token():
+            new_token()
     uv = shutil.which("uv") or "/opt/homebrew/bin/uv"
     shutil.copy2(Path(__file__).resolve(), INSTALLED)
     WORKDIR.mkdir(parents=True, exist_ok=True)
     path_dirs = [str(Path(find_claude()).parent), str(Path(uv).parent),
                  "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-    env = {"PATH": ":".join(dict.fromkeys(path_dirs)), "POKE_CLAUDE_DIR": str(WORKDIR)}
+    env = {"PATH": ":".join(dict.fromkeys(path_dirs)), "POKE_CLAUDE_DIR": str(WORKDIR),
+           "POKE_INBOUND_AUTH": "tunnel" if tunnel else "token"}
     for k in ("POKE_CLAUDE_TIMEOUT", "POKE_CLAUDE_MODEL", "POKE_INBOUND_PORT"):
         if os.environ.get(k):
             env[k] = os.environ[k]
@@ -323,6 +342,8 @@ def install_service() -> None:
     else:
         sys.exit(f"launchctl bootstrap failed: {r.stderr.strip()}")
     print(f"Service running: http://127.0.0.1:{PORT}/mcp (starts at login, restarts on crash)")
+    print("Auth: " + ("tunnel mode (no token; local, non-browser requests only)" if tunnel
+                      else f"bearer token in {TOKEN_FILE}"))
     print(f"Workspace Claude can read: {WORKDIR}")
     print(f"Logs: {HOME / '.poke/inbound.log'}")
 
@@ -336,7 +357,7 @@ def uninstall_service() -> None:
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["--install-service"]:
-        install_service()
+        install_service(tunnel="--tunnel" in args)
     elif args[:1] == ["--uninstall-service"]:
         uninstall_service()
     elif args[:1] == ["--new-token"]:
