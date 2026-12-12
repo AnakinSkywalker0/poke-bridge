@@ -1,4 +1,4 @@
-# poke-bridge
+# citadel
 
 A tiny local [MCP](https://modelcontextprotocol.io) server that lets Claude (Desktop or Code) text
 your phone through your [Poke](https://poke.com) assistant.
@@ -27,8 +27,8 @@ finishes" or "tell Poke …", and Poke sends the message to your phone.
 ## Install (any OS)
 
 ```bash
-git clone https://github.com/AnakinSkywalker0/poke-bridge.git
-cd poke-bridge
+git clone https://github.com/AnakinSkywalker0/citadel.git
+cd citadel
 uv run install.py
 ```
 
